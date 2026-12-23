@@ -18,6 +18,8 @@ libraries and keep them.
 
 **Done means:**
 
+- Calling `Run` with an already cancelled context processes no systems.
+  If a system cancels during a tick, the engine starts no further tick.
 - `checklists/library.md` in the [baseline](https://github.com/andygeiss/baseline) is
   walked, and every box is checked or waived on the record in the README.
 - `make ci` is green on the commit being pushed.
