@@ -2,8 +2,9 @@
 # any other deviation in the README.
 
 # Targets are alphabetical, so the default is named rather than first.
+PKG = ./...
 .DEFAULT_GOAL = check
-.PHONY: check ci fmt test
+.PHONY: check ci ci-full ci-plan fmt test
 
 # Default. Every gate, in this order (operations/ci.md), against the working
 # tree. Run before every commit.
@@ -14,16 +15,18 @@ check:
 	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 	go mod tidy -diff
-	go test -race -shuffle=on ./...
+	go run ./scripts/testscope.go test
 	CGO_ENABLED=0 go build -trimpath ./...
 
-# The same gates against the commit: a file never added, or a .env, cannot
-# make it green. Run before every push. go version runs first, inside the
-# copy, so the run records which toolchain ran. The archive goes through a
-# file so git's exit status stops the run; one shell line so the trap cleans
-# up however check ends.
-ci:
-	t=$$(mktemp); d=$$(mktemp -d); trap 'rm -rf "$$t" "$$d"' EXIT; git archive -o "$$t" HEAD && tar -xf "$$t" -C "$$d" && go -C "$$d" version && $(MAKE) -C "$$d" check
+# Record the tested commit only after the entire archive passes.
+ci ci-full:
+	@set -eu; h=$$(git rev-parse HEAD); t=$$(mktemp); d=$$(mktemp -d); trap 'rm -rf "$$t" "$$d"' EXIT; \
+	git archive -o "$$t" "$$h"; tar -xf "$$t" -C "$$d"; go -C "$$d" version; \
+	$(MAKE) -C "$$d" check TEST_REPO="$(CURDIR)" TEST_HEAD="$$h" TEST_SCOPE="$@" TEST_RESULT="$$t"; \
+	TEST_REPO="$(CURDIR)" go -C "$$d" run ./scripts/testscope.go record "$$h" "$$t"
+
+ci-plan:
+	go run ./scripts/testscope.go plan
 
 # goimports first: go fix type-checks, so a missing import would stop the
 # recipe before goimports could add it. go fix manages the imports its own
@@ -34,4 +37,4 @@ fmt:
 
 # The inner loop.
 test:
-	go test -race -shuffle=on ./...
+	go test -race -shuffle=on $(PKG)
