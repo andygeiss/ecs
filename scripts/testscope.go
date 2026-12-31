@@ -34,6 +34,7 @@ type state struct {
 	Head, Toolchain, Base, Reason string
 	Files, Packages               []string
 	Seconds                       float64
+	Required                      map[string][]string
 }
 
 func git(root string, args ...string) (string, error) {
@@ -87,6 +88,36 @@ func (s *state) changes(root string, work bool) {
 	s.Reason = ""
 }
 
+// Runtime reads do not appear in go list. Keep the mapping with the project.
+// A named check must pass whenever its package is selected, even in full CI.
+func (s *state) readers(dirs map[string]string, tests map[string]bool, owners map[string][]string) {
+	data, err := os.ReadFile("scripts/testscope.json")
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil {
+		fail(err)
+	}
+	var readers map[string][]struct{ Dir, Test string }
+	if err := json.Unmarshal(data, &readers, json.RejectUnknownMembers(true)); err != nil {
+		fail(err)
+	}
+	s.Required = make(map[string][]string)
+	for file, group := range readers {
+		for _, reader := range group {
+			p := dirs[reader.Dir]
+			if !tests[p] || reader.Test == "" || file == "" || filepath.Clean(file) != file || !filepath.IsLocal(file) {
+				fail("invalid reader in scripts/testscope.json: ", file, " ", reader)
+			}
+			owners[file] = append(owners[file], p)
+			if !slices.Contains(s.Required[p], reader.Test) {
+				s.Required[p] = append(s.Required[p], reader.Test)
+				slices.Sort(s.Required[p])
+			}
+		}
+	}
+}
+
 // Include test-only imports and embedded assets. Never infer ownership of
 // an unknown input from a directory prefix alone.
 func (s *state) selectPackages() {
@@ -130,9 +161,15 @@ func (s *state) selectPackages() {
 			}
 		}
 	}
+	s.readers(dirs, tests, owners)
 	var queue []string
 	if s.Reason == "" {
 		for _, f := range s.Files {
+			// A runtime reader cannot narrow a build or selector change.
+			switch filepath.Base(f) {
+			case "go.mod", "go.sum", "go.work", "go.work.sum", "Makefile", "testscope.go", "testscope.json":
+				s.Reason = "build or selector change: " + f
+			}
 			for _, risk := range []string{"auth", "session", "security", "migrat", "permission", "credential", "secret", "password", "token"} {
 				if strings.Contains(strings.ToLower(f), risk) {
 					s.Reason = "sensitive change: " + f
@@ -143,9 +180,6 @@ func (s *state) selectPackages() {
 				break
 			}
 			if len(owners[f]) == 0 {
-				if f == "README.md" || f == "SPEC.md" {
-					continue
-				}
 				s.Reason = "unmapped or shared input: " + f
 				break
 			}
@@ -246,7 +280,7 @@ func (s state) run() {
 	if err := cmd.Start(); err != nil {
 		fail(err)
 	}
-	passed := map[string]int{}
+	passed := map[string]map[string]bool{}
 	dec := jsontext.NewDecoder(out)
 	for {
 		var event struct{ Action, Package, Test, Output string }
@@ -258,7 +292,10 @@ func (s state) run() {
 			fail(err)
 		}
 		if event.Action == "pass" && event.Test != "" {
-			passed[event.Package]++
+			if passed[event.Package] == nil {
+				passed[event.Package] = make(map[string]bool)
+			}
+			passed[event.Package][event.Test] = true
 		}
 		if event.Action == "output" && !strings.HasPrefix(event.Output, "=== ") && !strings.HasPrefix(event.Output, "--- PASS:") {
 			fmt.Print(event.Output)
@@ -268,7 +305,12 @@ func (s state) run() {
 		fail(err)
 	}
 	for _, p := range s.Packages {
-		if passed[p] == 0 {
+		for _, test := range s.Required[p] {
+			if !passed[p][test] {
+				fail("No passing match for", p, test)
+			}
+		}
+		if len(passed[p]) == 0 {
 			if examplesOnly(p) {
 				fmt.Println("Compile-only examples", p)
 				continue
@@ -336,6 +378,11 @@ func main() {
 		fmt.Println("No changed test inputs. Other gates still run.")
 	} else {
 		fmt.Printf("Packages and consumers %q\n", s.Packages)
+	}
+	for _, p := range s.Packages {
+		if names := s.Required[p]; len(names) != 0 {
+			fmt.Printf("Required tests in %s %q\n", p, names)
+		}
 	}
 	if os.Args[1] == "plan" {
 		return
