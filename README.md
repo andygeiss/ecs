@@ -305,7 +305,7 @@ make fmt    # apply goimports and go fix
 make test   # the inner loop
 ```
 
-Built to the [engineering baseline](https://github.com/andygeiss/baseline) — its
+Built to the [engineering baseline](https://github.com/engineering-baseline/dev) — its
 `checklists/library.md` is the definition of done here. No rule is waived.
 
 ## Choosing tests
@@ -319,4 +319,4 @@ Both keep the race detector, shuffling and the other build checks.
 Use `make ci-full` for production. A new checkout, changed build settings,
 sensitive paths and unmapped changes also run the full suite. Keep
 [the selector](scripts/testscope.go) in sync with the
-[engineering baseline](https://github.com/andygeiss/baseline/blob/v6.3.0/operations/ci.md#selecting-tests).
+[engineering baseline](https://github.com/engineering-baseline/dev/blob/v6.3.0/operations/ci.md#selecting-tests).
